@@ -296,6 +296,8 @@ pub struct Shard<Q = InMemoryQueue> {
     identify_rx: Option<oneshot::Receiver<()>>,
     /// Potentially pending outgoing message.
     pending: Option<Pending>,
+    /// Delay before a connection attempt that is not the first.
+    reconnect_delay: Duration,
     /// Recent heartbeat latency statistics.
     ///
     /// The latency is reset on receiving [`GatewayEvent::Hello`] as the host
@@ -348,6 +350,7 @@ impl<Q> Shard<Q> {
             id: shard_id,
             identify_rx: None,
             pending: None,
+            reconnect_delay: Duration::ZERO,
             latency: Latency::new(),
             ratelimiter: None,
             resume_url,
@@ -567,10 +570,13 @@ impl<Q> Shard<Q> {
             let uri = format!("{base_url}/?v={API_VERSION}&encoding=json{COMPRESSION_FEATURES}");
 
             let tls = Arc::clone(&self.config.tls);
+            let delay = std::mem::replace(&mut self.reconnect_delay, Duration::from_millis(500));
             ConnectionFuture(Box::pin(async move {
                 if attempt != 0 {
                     let secs = 2u8.saturating_pow(u32::from(attempt) - 1);
                     time::sleep(Duration::from_secs(secs.into())).await;
+                } else if !delay.is_zero() {
+                    time::sleep(delay).await;
                 }
                 tracing::debug!(url = &uri[..base_url_len], "connecting");
 
